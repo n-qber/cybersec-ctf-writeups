@@ -1,0 +1,21 @@
+# Python virtual environments & bytecode
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+
+# Redundant slide/presentation backups (keep only the current .html)
+*.backup*.html
+*.html.bak
+
+# Large screen recordings / misplaced challenge-02 material
+Desafio02/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp

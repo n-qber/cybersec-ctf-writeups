@@ -1,0 +1,144 @@
+\documentclass[aspectratio=169]{beamer}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage[table]{xcolor}
+\usepackage{amssymb}
+
+\setbeamertemplate{navigation symbols}{}
+
+\begin{document}
+
+% ------------------------------------------------------------
+\begin{frame}[shrink=8]{Address Book: as 8 entradas possíveis}
+  \scriptsize
+  \renewcommand{\arraystretch}{1.18}
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabularx}{\textwidth}{@{}l r r X@{}}
+    \toprule
+    \textbf{Tipo} & \textbf{\texttt{entry\_id}} & \textbf{\texttt{calloc}} & \textbf{Campos específicos (além do header)} \\
+    \midrule
+    Person      & \texttt{0x5984} & \texttt{0x100} & \texttt{address[100]}, \texttt{phone[16]} \\
+    Shop        & \texttt{0x6847} & \texttt{0x148} & \texttt{address[100]}, \texttt{phone[16]}, \texttt{open\_time[50]}, \texttt{business[22]} \\
+    \rowcolor{red!10}
+    Hospital    & \texttt{0x2975} & \texttt{0x1C0} & \texttt{director[100]}, \texttt{address[100]}, \texttt{phone[16]}, \texttt{open\_time[50]}, \texttt{surface}, \texttt{total\_bed}, \texttt{emergency\_bed}, \texttt{operating\_rooms}, \texttt{awards[30]}, \texttt{cured/dead/lost} \\
+    Police      & \texttt{0x5985} & \texttt{0x130} & \texttt{address[100]}, \texttt{phone[16]}, \texttt{open\_time[50]}, \texttt{nb\_policeman} \\
+    Fire        & \texttt{0x3267} & \texttt{0x100} & \texttt{address[100]}, \texttt{phone[16]}, \texttt{nb\_fireman}, \texttt{nb\_trucks} \\
+    Association & \texttt{0x1532} & \texttt{0x120} & \texttt{address[100]}, \texttt{phone[16]}, \texttt{purpose[32]} \\
+    \rowcolor{red!10}
+    Attraction  & \texttt{0x2795} & \texttt{0x198} & \texttt{director[100]}, \texttt{address[100]}, \texttt{phone[16]}, \texttt{open\_time[50]}, \texttt{surface}, \texttt{nb\_attraction} \\
+    Garden      & \texttt{0x8762} & \texttt{0x120} & \texttt{address[100]}, \texttt{surface}, \texttt{open\_time[50]} \\
+    \bottomrule
+  \end{tabularx}
+
+  \vspace{0.6em}
+  \begin{block}{Header comum a todas as entradas (0x78 bytes)}
+    \centering\ttfamily
+    0x00\ entry\_id\ (u32)\quad 0x08\ next\quad 0x10\ name[100]\quad 0x78\ union
+  \end{block}
+\end{frame}
+
+% ------------------------------------------------------------
+\begin{frame}[shrink=8]{Type confusion: Hospital $\leftrightarrow$ Attraction Park}
+  \begin{itemize}
+    \item \texttt{load\_xml\_attraction\_park()} aloca \textbf{0x198} bytes, mas grava \texttt{entry\_id = 0x2975} (Hospital).
+    \item O dispatcher usa o \texttt{entry\_id}, então o objeto passa a ser interpretado como \texttt{hospital\_t} (\textbf{0x1C0} bytes).
+    \item Os campos do hospital caem em offsets que não existem no attraction park:
+  \end{itemize}
+
+  \vspace{0.4em}
+  \centering
+  \scriptsize
+  \renewcommand{\arraystretch}{1.15}
+  \begin{tabular}{@{}l l l@{}}
+    \toprule
+    \textbf{Offset} & \textbf{Attraction Park (0x198)} & \textbf{Leitura como Hospital (0x1C0)} \\
+    \midrule
+    \texttt{0x188} & \texttt{print} (8 bytes) & \texttt{operating\_rooms} (u16) \\
+    \texttt{0x18A} & \texttt{print[2..7]} & \texttt{awards[30]} \\
+    \texttt{0x198} & \textcolor{red}{\textbf{fim da alocação}} & \texttt{awards} continua\ldots \\
+    \texttt{0x1A8} & próximo chunk do heap & \texttt{nb\_cured}, \texttt{nb\_dead}, \texttt{nb\_lost} \\
+    \texttt{0x1B0} & próximo chunk do heap & \texttt{print} (ponteiro) \\
+    \texttt{0x1B8} & próximo chunk do heap & \texttt{manage\_fns} (ponteiro) \\
+    \bottomrule
+  \end{tabular}
+
+  \vspace{0.6em}
+  \begin{block}{Consequência}
+    \texttt{awards} começa 2 bytes dentro do \texttt{print} $\Rightarrow$ leak do binário;\\
+    \texttt{nb\_cured/dead/lost} em \texttt{0x1A8} caem no chunk vizinho $\Rightarrow$ leak de heap.
+  \end{block}
+\end{frame}
+
+% ------------------------------------------------------------
+\begin{frame}[fragile]{Por que o loop de \texttt{0x100}?}
+  \begin{itemize}
+    \item O objeto é um attraction park (\texttt{0x198}), mas é lido como hospital.
+    \item Antes de imprimir, \texttt{manage\_entry} lê \texttt{entry->hospital.manage\_fns} em \textbf{0x1B8}.
+    \item Se esse qword for \texttt{NULL}, ele retorna sem imprimir nada.
+  \end{itemize}
+
+  \vspace{0.3em}
+  \centering
+  \begin{verbatim}
+entry (0x198 bytes)
+0x188  print
+0x190  manage_fns
+0x198  ===== fim da alocacao =====
+0x198  header do proximo chunk (8 bytes)
+0x1A0  proximo chunk
+0x1A8  next do proximo entry
+0x1B0  name do person
+0x1B8  name+8  <-- lido como hospital.manage_fns
+  \end{verbatim}
+
+  \begin{block}{Loop = re-rolar o layout do heap}
+    \texttt{register\_attraction\_park()} cria outra alocação e muda o chunk vizinho.\\
+    Se o print sair vazio, tenta de novo; quando \texttt{*(0x1B8) != 0}, o print acontece e o leak aparece.
+  \end{block}
+\end{frame}
+
+% ------------------------------------------------------------
+\begin{frame}[fragile]{O gadget \texttt{add rsp, 0x38; ret}}
+  \begin{itemize}
+    \item O gadget é plantado no campo \texttt{address} (offset \texttt{0xDC}):
+          \texttt{0x44} bytes de padding + 6 bytes do ponteiro.
+    \item \texttt{0xDC + 0x44 = 0x120}, que na visão \texttt{police\_station\_t} é o campo \texttt{print}.
+    \item Depois, \texttt{police\_station\_update} escreve a ROP chain no buffer da stack e chama \texttt{entry->police\_station.print}.
+  \end{itemize}
+
+  \vspace{0.2em}
+  \centering
+  \begin{verbatim}
+entry + 0xDC   address[100]
+...
+entry + 0x120  police_station.print = add rsp, 0x38 ; ret
+entry + 0x128  police_station.manage_fns
+  \end{verbatim}
+
+  \vspace{0.2em}
+  \begin{verbatim}
+S = rsp depois de sub rsp, 0x1060
+S-0x08  return address empurrado pelo call
+S+0x00  ...
+S+0x20  buffer[0x00]  "8       "
+S+0x28  buffer[0x08]  'A'*8
+S+0x30  buffer[0x10]  pop rcx ; ret   <-- add rsp,0x38; ret cai aqui
+S+0x38  buffer[0x18]  cmd_str
+S+0x40  buffer[0x20]  WinExec
+S+0x48  buffer[0x28]  'A'*8
+...
+S+0x1050 stack cookie
+S+0x1060 saved rdi
+S+0x1068 return address de police_station_update
+  \end{verbatim}
+
+  \begin{block}{O que ele faz de verdade}
+    \texttt{call [entry+0x120]} empurra o retorno em \texttt{S-0x08}.\\
+    \texttt{add rsp,0x38} leva para \texttt{S+0x30}; \texttt{ret} executa o qword dali
+    (\texttt{pop rcx; ret} $\rightarrow$ \texttt{cmd\_str} $\rightarrow$ \texttt{WinExec}).
+  \end{block}
+\end{frame}
+
+\end{document}
