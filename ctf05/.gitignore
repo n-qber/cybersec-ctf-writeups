@@ -1,0 +1,27 @@
+# Python virtual environments & bytecode
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+
+# Generated intermediate artifacts from py3_run/ (regenerated in ~2s)
+py3_run/segments.json
+py3_run/nets.json
+py3_run/*.svg
+py3_run/crap_extracted.txt
+py3_run/netlist.v
+
+# Generated artifacts if original scripts are run in root
+segments.json
+nets.json
+layer-*.svg
+nets.svg
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
